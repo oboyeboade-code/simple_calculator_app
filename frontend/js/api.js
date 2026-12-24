@@ -1,6 +1,6 @@
 // api.js — talks to the `simplycalc-api` backend
 
-const API_URL = "https://simplecalculator.up.railway.app";
+const API_URL = "https://simplecalculator-backend-private-production.up.railway.app";
 const SESSION_KEY = "calc.sessionId";
 
 let activeSessionId =
