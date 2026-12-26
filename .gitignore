@@ -1,3 +1,4 @@
 .env
 sqlite.db
 node_modules
+*.patch
