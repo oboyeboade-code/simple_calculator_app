@@ -3,19 +3,22 @@ import {
   MAX_DIGITS,
   isOperator,
   isInvalidResult,
-  applyOperation,
+  evaluate,
   formatResult,
 } from "./utils.js";
 import { syncApi } from "./api.js";
 import { historyStore } from "./storage.js";
+import { flushPending } from "./sync.js";
 
 const display = document.getElementById("inputString");
 const errorLabel = document.querySelector(".display__error");
 const keypad = document.getElementById("keypad");
 const resetButton = document.querySelector('[data-action="reset"]');
 
+// Never cuts the text: results are already formatted to fit, and typing is
+// stopped at MAX_DIGITS in appendValue.
 const setDisplay = (value) => {
-  const text = String(value).slice(0, MAX_DIGITS);
+  const text = String(value);
   display.textContent = text;
   display.scrollLeft = display.scrollWidth;
   errorLabel.style.display = text.length >= MAX_DIGITS ? "inline" : "none";
@@ -35,6 +38,7 @@ const appendValue = (value) => {
       setDisplay(current.slice(0, -1) + value);
       return;
     }
+    if (current.length >= MAX_DIGITS) return;
     setDisplay(current + value);
     return;
   }
@@ -43,6 +47,7 @@ const appendValue = (value) => {
     setDisplay(value);
     return;
   }
+  if (current.length >= MAX_DIGITS) return;
   setDisplay(current + value);
 };
 
@@ -52,7 +57,9 @@ const clearLast = () => {
     setDisplay("0");
     return;
   }
-  setDisplay(current.slice(0, -1));
+  // Don't leave half an exponent behind ("1e-7" -> "1e-" -> "1").
+  const next = current.slice(0, -1).replace(/e[+-]?$/, "");
+  setDisplay(next === "" || next === "-" ? "0" : next);
 };
 
 const resetAll = () => setDisplay("0");
@@ -65,40 +72,17 @@ const calculate = async () => {
     return;
   }
 
-  let accumulator = null;
-  let pendingOperator = null;
-  let currentNumber = "";
-
-  for (let i = 0; i < expression.length; i++) {
-    const char = expression[i];
-    const isUnaryMinus = char === "-" && (i === 0 || isOperator(expression[i - 1]));
-    if (isOperator(char) && !isUnaryMinus) {
-      const value = parseFloat(currentNumber);
-      accumulator = accumulator === null ? value : applyOperation(accumulator, value, pendingOperator);
-      pendingOperator = char;
-      currentNumber = "";
-    } else {
-      currentNumber += char;
-    }
-  }
-
-  const lastValue = parseFloat(currentNumber);
-  const rawResult = accumulator === null
-    ? lastValue
-    : applyOperation(accumulator, lastValue, pendingOperator);
+  const rawResult = evaluate(expression);
   const formattedResult = formatResult(rawResult, MAX_DIGITS);
 
   setDisplay(formattedResult);
 
   if (isInvalidResult(formattedResult)) return;
 
-  // Always remember locally; if signed in, push to cloud and mark synced.
-  if (syncApi.isSignedIn()) {
-    const res = await syncApi.addCalculation(expression, formattedResult);
-    historyStore.add(expression, formattedResult, res.ok);
-  } else {
-    historyStore.add(expression, formattedResult, false);
-  }
+  // Always save locally first. If signed in, upload everything not yet in the
+  // cloud, oldest first, so a failed upload is retried on the next calculation.
+  historyStore.add(expression, formattedResult, false);
+  if (syncApi.isSignedIn()) await flushPending();
 };
 
 keypad.addEventListener("click", (event) => {

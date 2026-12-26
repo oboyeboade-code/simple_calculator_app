@@ -1,0 +1,1197 @@
+diff --git a/README.md b/README.md
+index e5554fa..e44d52f 100644
+--- a/README.md
++++ b/README.md
+@@ -45,3 +45,11 @@ simpleCalculator/
+ │   └── sqlite.db
+ └── README.md
+ ```
++
++## Backend notes
++
++- **Migrations** run automatically on start. `0001_history_client_id` gives each saved calculation an ID so re-uploads don't create copies. Existing rows get `legacy-<id>`.
++- **Sync keys**: new accounts need a key of at least 8 characters. Keys are hashed with SHA-256 then bcrypt, so the whole key counts. Older accounts are upgraded the next time they sign in.
++- **Sign-in limits**: 30 attempts per IP address and 10 wrong keys per username, each per 15 minutes. Blocked requests get `429` with a `Retry-After` header. Counts are kept in memory and reset when the server restarts.
++- **Behind a proxy**: on Railway the server trusts one proxy hop so limits apply per visitor. Elsewhere, set `TRUST_PROXY` (for example `1`) if the app sits behind a proxy.
++- **Request limits**: usernames up to 64 characters, sync keys up to 256, expressions and results up to 64, up to 500 history items per sign-in, 100 KB per request. Bad requests get `400` with an `error` message.
+diff --git a/backend/drizzle/0001_history_client_id.sql b/backend/drizzle/0001_history_client_id.sql
+new file mode 100644
+index 0000000..4edea85
+--- /dev/null
++++ b/backend/drizzle/0001_history_client_id.sql
+@@ -0,0 +1,4 @@
++ALTER TABLE `history` ADD `client_id` text;--> statement-breakpoint
++-- Give rows saved before this migration a stable ID, so browsers that re-upload them don't create copies.
++UPDATE `history` SET `client_id` = 'legacy-' || `id` WHERE `client_id` IS NULL;--> statement-breakpoint
++CREATE UNIQUE INDEX `history_username_client_id_unique` ON `history` (`username`,`client_id`);
+diff --git a/backend/drizzle/meta/0001_snapshot.json b/backend/drizzle/meta/0001_snapshot.json
+new file mode 100644
+index 0000000..af27492
+--- /dev/null
++++ b/backend/drizzle/meta/0001_snapshot.json
+@@ -0,0 +1,162 @@
++{
++  "version": "6",
++  "dialect": "sqlite",
++  "id": "c44c3623-9805-41a8-aa62-fa57d0ca66be",
++  "prevId": "8cdeca1d-3011-4e5d-be5a-2df59391c472",
++  "tables": {
++    "history": {
++      "name": "history",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "username": {
++          "name": "username",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "client_id": {
++          "name": "client_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "expression": {
++          "name": "expression",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "result": {
++          "name": "result",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "history_username_client_id_unique": {
++          "name": "history_username_client_id_unique",
++          "columns": [
++            "username",
++            "client_id"
++          ],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {
++        "history_username_users_username_fk": {
++          "name": "history_username_users_username_fk",
++          "tableFrom": "history",
++          "tableTo": "users",
++          "columnsFrom": [
++            "username"
++          ],
++          "columnsTo": [
++            "username"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "sessions": {
++      "name": "sessions",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "username": {
++          "name": "username",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "sessions_username_users_username_fk": {
++          "name": "sessions_username_users_username_fk",
++          "tableFrom": "sessions",
++          "tableTo": "users",
++          "columnsFrom": [
++            "username"
++          ],
++          "columnsTo": [
++            "username"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "users": {
++      "name": "users",
++      "columns": {
++        "username": {
++          "name": "username",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "sync_key_hash": {
++          "name": "sync_key_hash",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    }
++  },
++  "views": {},
++  "enums": {},
++  "_meta": {
++    "schemas": {},
++    "tables": {},
++    "columns": {}
++  },
++  "internal": {
++    "indexes": {}
++  }
++}
+\ No newline at end of file
+diff --git a/backend/drizzle/meta/_journal.json b/backend/drizzle/meta/_journal.json
+index 2d7137b..b5cb1e7 100644
+--- a/backend/drizzle/meta/_journal.json
++++ b/backend/drizzle/meta/_journal.json
+@@ -8,6 +8,13 @@
+       "when": 1798122978190,
+       "tag": "0000_init",
+       "breakpoints": true
++    },
++    {
++      "idx": 1,
++      "version": "6",
++      "when": 1798134722155,
++      "tag": "0001_history_client_id",
++      "breakpoints": true
+     }
+   ]
+ }
+\ No newline at end of file
+diff --git a/backend/src/rate-limit.js b/backend/src/rate-limit.js
+new file mode 100644
+index 0000000..74dcd8b
+--- /dev/null
++++ b/backend/src/rate-limit.js
+@@ -0,0 +1,35 @@
++// Small in-memory limiter: counts hits per key in a fixed time window.
++// Counts reset when the server restarts, which is fine for slowing down guessing.
++export function createLimiter({ max, windowMs }) {
++  const hits = new Map(); // key -> { count, resetAt }
++
++  const sweep = setInterval(() => {
++    const now = Date.now();
++    for (const [key, entry] of hits) if (entry.resetAt <= now) hits.delete(key);
++  }, 60_000);
++  sweep.unref();
++
++  const current = (key) => {
++    const entry = hits.get(key);
++    return entry && entry.resetAt > Date.now() ? entry : null;
++  };
++
++  return {
++    // Seconds until `key` may try again, or 0 if it is not blocked.
++    retryAfter(key) {
++      const entry = current(key);
++      return entry && entry.count >= max ? Math.ceil((entry.resetAt - Date.now()) / 1000) : 0;
++    },
++    hit(key) {
++      let entry = current(key);
++      if (!entry) {
++        entry = { count: 0, resetAt: Date.now() + windowMs };
++        hits.set(key, entry);
++      }
++      entry.count += 1;
++    },
++    reset(key) {
++      hits.delete(key);
++    },
++  };
++}
+diff --git a/backend/src/schema.js b/backend/src/schema.js
+index 9d49c87..f6656d7 100644
+--- a/backend/src/schema.js
++++ b/backend/src/schema.js
+@@ -1,4 +1,4 @@
+-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
++import { sqliteTable, text, integer, uniqueIndex } from 'drizzle-orm/sqlite-core';
+ 
+ // 1. Users Table
+ export const users = sqliteTable('users', {
+@@ -10,14 +10,18 @@ export const users = sqliteTable('users', {
+ export const history = sqliteTable('history', {
+   id: integer('id').primaryKey({ autoIncrement: true }),
+   username: text('username').notNull().references(() => users.username, { onDelete: 'cascade' }),
++  // ID the browser gives each calculation, so uploading it twice stores it once.
++  clientId: text('client_id'),
+   expression: text('expression').notNull(),
+   result: text('result').notNull(),
+   createdAt: integer('created_at').notNull()
+-});
++}, (table) => [
++  uniqueIndex('history_username_client_id_unique').on(table.username, table.clientId)
++]);
+ 
+ // 3. Sessions Table
+ export const sessions = sqliteTable('sessions', {
+   id: text('id').primaryKey(), 
+   username: text('username').notNull().references(() => users.username, { onDelete: 'cascade' }),
+   expiresAt: integer('expires_at').notNull()
+-});
+\ No newline at end of file
++});
+diff --git a/backend/src/server.js b/backend/src/server.js
+index 3d434e7..2a5c678 100644
+--- a/backend/src/server.js
++++ b/backend/src/server.js
+@@ -5,13 +5,21 @@ import syncRoutes from "./sync.routes.js";
+ 
+ const app = express();
+ 
++// Behind a proxy (Railway, Render, nginx…) req.ip would be the proxy's address,
++// so sign-in limits would apply to everyone at once. Trust one proxy hop on
++// Railway, or set TRUST_PROXY (a hop count, or a value Express accepts).
++const trustProxy = process.env.TRUST_PROXY ?? (process.env.RAILWAY_ENVIRONMENT ? "1" : undefined);
++if (trustProxy !== undefined) {
++  app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
++}
++
+ const PORT = process.env.PORT || 5000;
+ const APP_URL = process.env.APP_URL;
+ const FRONTEND_URL =
+   process.env.FRONTEND_URL || "http://127.0.0.1:5500";
+ 
+ // Middleware
+-app.use(express.json());
++app.use(express.json({ limit: "100kb" }));
+ 
+ app.use(
+   cors({
+@@ -41,11 +49,25 @@ app.use((_req, res) => {
+ });
+ 
+ // Global Error Handler
++// Mistakes in the request (bad JSON, too large, failed validation) get a 4xx
++// with a readable message; only real server faults are logged and get a 500.
++const clientErrorMessage = (err, status) => {
++  if (err.type === "entity.parse.failed") return "Request body isn't valid JSON.";
++  if (status === 413) return "Request is too large.";
++  return err.expose && err.message ? err.message : "Bad request.";
++};
++
+ app.use((err, _req, res, _next) => {
+-  console.error(err);
++  const status = Number(err.status ?? err.statusCode);
++  if (status >= 400 && status < 500) {
++    const message = clientErrorMessage(err, status);
++    return res.status(status).json({ success: false, error: message, message });
++  }
+ 
++  console.error(err);
+   res.status(500).json({
+     success: false,
++    error: "Internal server error",
+     message: "Internal server error",
+   });
+ });
+diff --git a/backend/src/session.service.js b/backend/src/session.service.js
+index 2b13892..6d7d29e 100644
+--- a/backend/src/session.service.js
++++ b/backend/src/session.service.js
+@@ -3,25 +3,24 @@ import { sessions } from './schema.js';
+ import { eq, and, gt } from 'drizzle-orm';
+ import { randomBytes } from 'crypto';
+ 
++const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
++
+ export const SessionService = {
+-  // Generate a cryptographically secure token and save it for 7 days
+-  async createSession(username) {
++  // Generate a cryptographically secure token and save it for 7 days.
++  // Takes the open transaction so the session is only kept if sign-in completes.
++  insertSession(tx, username) {
+     const sessionId = randomBytes(32).toString('hex');
+-    const sevenDaysInMs = 7 * 24 * 60 * 60 * 1000;
+-    const expiresAt = Date.now() + sevenDaysInMs;
+-
+-    await db.insert(sessions).values({
++    tx.insert(sessions).values({
+       id: sessionId,
+       username,
+-      expiresAt
+-    });
+-
++      expiresAt: Date.now() + SEVEN_DAYS_MS
++    }).run();
+     return sessionId;
+   },
+ 
+   // Check if a session is real and still active
+   async validateSession(sessionId) {
+-    if (!sessionId) return null;
++    if (typeof sessionId !== 'string' || !sessionId) return null;
+ 
+     const record = await db
+       .select()
+@@ -41,4 +40,4 @@ export const SessionService = {
+   async deleteSession(sessionId) {
+     await db.delete(sessions).where(eq(sessions.id, sessionId));
+   }
+-};
+\ No newline at end of file
++};
+diff --git a/backend/src/sync.controller.js b/backend/src/sync.controller.js
+index 7959d83..bb0ed13 100644
+--- a/backend/src/sync.controller.js
++++ b/backend/src/sync.controller.js
+@@ -1,73 +1,76 @@
+ import { SyncService } from "./sync.service.js";
+ import { SessionService } from "./session.service.js";
++import { createLimiter } from "./rate-limit.js";
++import { parseCredentials, parseCalculation, parseHistoryList } from "./validate.js";
++
++const FIFTEEN_MINUTES = 15 * 60 * 1000;
++// Every sign-in attempt from one address, and wrong keys for one username.
++const attemptsPerIp = createLimiter({ max: 30, windowMs: FIFTEEN_MINUTES });
++const failuresPerUser = createLimiter({ max: 10, windowMs: FIFTEEN_MINUTES });
++
++const tooMany = (res, seconds) => {
++  res.set("Retry-After", String(seconds));
++  return res.status(429).json({
++    error: `Too many sign-in attempts. Try again in ${Math.ceil(seconds / 60)} minute(s).`
++  });
++};
++
++const requireSession = async (req, res) => {
++  const username = await SessionService.validateSession(req.headers["x-session-id"]);
++  if (!username) res.status(401).json({ error: "Unauthorized. Invalid session." });
++  return username;
++};
+ 
+ export const SyncController = {
+-  // 1. Enable Sync / Authenticate (Original)
++  // 1. Enable Sync / Authenticate
+   async enableSync(req, res) {
+-    const { username, syncKey, localHistory } = req.body;
++    const body = req.body ?? {};
++    const ipKey = `ip:${req.ip}`;
+ 
+-    if (!username || !syncKey) {
+-      return res.status(400).json({
+-        error: "Username and syncKey are required."
+-      });
+-    }
++    const ipWait = attemptsPerIp.retryAfter(ipKey);
++    if (ipWait) return tooMany(res, ipWait);
++    attemptsPerIp.hit(ipKey);
+ 
+-    const result = await SyncService.enableSyncWorkflow(
+-      username,
+-      syncKey,
+-      localHistory || []
+-    );
++    const { username, syncKey } = parseCredentials(body);
++    const userKey = `user:${username}`;
++    const userWait = failuresPerUser.retryAfter(userKey);
++    if (userWait) return tooMany(res, userWait);
++
++    const items = parseHistoryList(body.localHistory);
++    const result = await SyncService.enableSyncWorkflow(username, syncKey, items);
+ 
+     if (!result) {
++      failuresPerUser.hit(userKey);
+       return res.status(401).json({
+         error: "Invalid sync key for this username."
+       });
+     }
+ 
++    failuresPerUser.reset(userKey);
+     return res.json(result);
+   },
+ 
+-  // 2. NEW: Add a single calculation to history
++  // 2. Add a single calculation to history
+   async addCalculation(req, res) {
+-    const sessionId = req.headers["x-session-id"];
+-    const { expression, result } = req.body;
++    const username = await requireSession(req, res);
++    if (!username) return;
+ 
+-    const username = await SessionService.validateSession(sessionId);
+-    if (!username) {
+-      return res.status(401).json({ error: "Unauthorized. Invalid session." });
+-    }
+-
+-    if (expression === undefined || result === undefined) {
+-      return res.status(400).json({
+-        error: "Expression and result are required."
+-      });
+-    }
+-
+-    const calculation = await SyncService.addCalculation(username, expression, result);
++    const calculation = SyncService.addCalculation(username, parseCalculation(req.body ?? {}));
+     return res.json(calculation);
+   },
+ 
+-  // 3. NEW: Get all calculation history for the user
++  // 3. Get all calculation history for the user
+   async getUserHistory(req, res) {
+-    const sessionId = req.headers["x-session-id"];
+-
+-    const username = await SessionService.validateSession(sessionId);
+-    if (!username) {
+-      return res.status(401).json({ error: "Unauthorized. Invalid session." });
+-    }
++    const username = await requireSession(req, res);
++    if (!username) return;
+ 
+-    const history = await SyncService.getUserHistory(username);
+-    return res.json({ history });
++    return res.json({ history: SyncService.getUserHistory(username) });
+   },
+ 
+-  // 4. NEW: Clear all history for the user
++  // 4. Clear all history for the user
+   async clearUserHistory(req, res) {
+-    const sessionId = req.headers["x-session-id"];
+-
+-    const username = await SessionService.validateSession(sessionId);
+-    if (!username) {
+-      return res.status(401).json({ error: "Unauthorized. Invalid session." });
+-    }
++    const username = await requireSession(req, res);
++    if (!username) return;
+ 
+     await SyncService.clearUserHistory(username);
+     return res.json({
+@@ -75,11 +78,11 @@ export const SyncController = {
+     });
+   },
+ 
+-  // 5. Logout (Original)
++  // 5. Logout
+   async logout(req, res) {
+     const sessionId = req.headers["x-session-id"];
+ 
+-    if (sessionId) {
++    if (typeof sessionId === "string" && sessionId) {
+       await SessionService.deleteSession(sessionId);
+     }
+ 
+@@ -87,4 +90,4 @@ export const SyncController = {
+       message: "Logged out successfully. Session revoked."
+     });
+   }
+-};
+\ No newline at end of file
++};
+diff --git a/backend/src/sync.service.js b/backend/src/sync.service.js
+index efc71f2..b58be85 100644
+--- a/backend/src/sync.service.js
++++ b/backend/src/sync.service.js
+@@ -1,65 +1,105 @@
+ import { db } from './db.js';
+ import { users, history } from './schema.js';
+-import { eq } from 'drizzle-orm';
++import { and, desc, eq } from 'drizzle-orm';
+ import { compare, hash } from 'bcrypt-ts';
++import { createHash } from 'node:crypto';
+ import { SessionService } from './session.service.js';
++import { BadRequest, LIMITS } from './validate.js';
++
++const SALT_ROUNDS = 10;
++
++// bcrypt ignores everything after the first 72 bytes, so two long keys that
++// start the same would both unlock an account. New hashes run the key through
++// SHA-256 first (44 characters, always under the limit) and are marked "v2$".
++const V2 = 'v2$';
++const prehash = (syncKey) => createHash('sha256').update(syncKey, 'utf8').digest('base64');
++const hashSyncKey = async (syncKey) => V2 + (await hash(prehash(syncKey), SALT_ROUNDS));
++const checkSyncKey = (syncKey, stored) =>
++  stored.startsWith(V2)
++    ? compare(prehash(syncKey), stored.slice(V2.length))
++    : compare(syncKey, stored); // older hash: upgraded below after a successful sign-in
++
++const isUniqueViolation = (err) =>
++  /^SQLITE_CONSTRAINT_(PRIMARYKEY|UNIQUE)$/.test(err?.code ?? err?.cause?.code ?? '');
++
++const toRow = (username) => (item) => ({ username, ...item });
+ 
+ export const SyncService = {
+-  // Orchestrates the entire onboarding/login workflow in one place
+-  async enableSyncWorkflow(username, syncKey, localHistoryArray) {
+-    const existingUser = await db.select().from(users).where(eq(users.username, username)).get();
+-    let authorized = false;
++  // Sign in (or create the account), merge the browser's history and start a
++  // session. All database writes happen in one transaction: if any part fails,
++  // nothing is saved — no half-created account, no partial history.
++  // Returns null when the sync key is wrong.
++  async enableSyncWorkflow(username, syncKey, items, isRetry = false) {
++    const existingUser = db.select().from(users).where(eq(users.username, username)).get();
+ 
++    // Hashing is slow and async, so it happens before the (synchronous) transaction.
++    let newHash = null;
+     if (existingUser) {
+-      authorized = await compare(syncKey, existingUser.syncKeyHash);
++      if (!(await checkSyncKey(syncKey, existingUser.syncKeyHash))) return null;
++      if (!existingUser.syncKeyHash.startsWith(V2)) newHash = await hashSyncKey(syncKey);
+     } else {
+-      const saltRounds = 10;
+-      const hashedPassword = await hash(syncKey, saltRounds);
+-      await db.insert(users).values({ username, syncKeyHash: hashedPassword });
+-      authorized = true;
++      if (syncKey.length < LIMITS.syncKeyMin) {
++        throw new BadRequest(`A new sync key must be at least ${LIMITS.syncKeyMin} characters.`);
++      }
++      newHash = await hashSyncKey(syncKey);
+     }
+ 
+-    if (!authorized) return null;
+-
+-    // Bulk merge local data if provided
+-    if (localHistoryArray && localHistoryArray.length > 0) {
+-      const inserts = localHistoryArray.map(item => ({
+-        username,
+-        expression: item.expression,
+-        result: item.result,
+-        createdAt: Date.now()
+-      }));
+-      await db.insert(history).values(inserts);
++    let sessionId;
++    try {
++      sessionId = db.transaction((tx) => {
++        if (!existingUser) {
++          tx.insert(users).values({ username, syncKeyHash: newHash }).run();
++        } else if (newHash) {
++          tx.update(users)
++            .set({ syncKeyHash: newHash })
++            .where(and(eq(users.username, username), eq(users.syncKeyHash, existingUser.syncKeyHash)))
++            .run();
++        }
++        if (items.length > 0) {
++          tx.insert(history)
++            .values(items.map(toRow(username)))
++            .onConflictDoNothing({ target: [history.username, history.clientId] })
++            .run();
++        }
++        return SessionService.insertSession(tx, username);
++      });
++    } catch (err) {
++      // Someone created this username between our check and our insert:
++      // start again once, now checking the key against their account.
++      if (!existingUser && !isRetry && isUniqueViolation(err)) {
++        return this.enableSyncWorkflow(username, syncKey, items, true);
++      }
++      throw err;
+     }
+ 
+-    // Delegate session creation to the session service down in the layer
+-    const sessionId = await SessionService.createSession(username);
+-    
+-    // Fetch final unified list
+-    const combinedHistory = await this.getUserHistory(username);
+-
+-    return { sessionId, history: combinedHistory };
++    return { sessionId, history: this.getUserHistory(username) };
+   },
+ 
+-  async addCalculation(username, expression, result) {
+-    await db.insert(history).values({
+-      username,
+-      expression,
+-      result,
+-      createdAt: Date.now()
+-    });
+-    return { expression, result };
++  // Saving the same clientId twice keeps one copy.
++  addCalculation(username, item) {
++    db.insert(history)
++      .values(toRow(username)(item))
++      .onConflictDoNothing({ target: [history.username, history.clientId] })
++      .run();
++    return item;
+   },
+ 
+-  async getUserHistory(username) {
+-    return await db
+-      .select({ expression: history.expression, result: history.result })
++  // Newest first, with the ID and time each calculation was made.
++  getUserHistory(username) {
++    return db
++      .select({
++        clientId: history.clientId,
++        expression: history.expression,
++        result: history.result,
++        createdAt: history.createdAt,
++      })
+       .from(history)
+       .where(eq(history.username, username))
++      .orderBy(desc(history.createdAt), desc(history.id))
+       .all();
+   },
+ 
+   async clearUserHistory(username) {
+     await db.delete(history).where(eq(history.username, username));
+   }
+-};
+\ No newline at end of file
++};
+diff --git a/backend/src/validate.js b/backend/src/validate.js
+new file mode 100644
+index 0000000..85e4c8c
+--- /dev/null
++++ b/backend/src/validate.js
+@@ -0,0 +1,62 @@
++import { randomUUID } from 'node:crypto';
++
++export const LIMITS = {
++  usernameMax: 64,
++  syncKeyMin: 8,      // only enforced when creating an account
++  syncKeyMax: 256,
++  textMax: 64,        // expression and result
++  historyItemsMax: 500,
++};
++
++const EARLIEST_TIME = Date.UTC(2020, 0, 1);
++const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
++
++// Thrown for anything the client sent wrong; the error handler answers 400.
++export class BadRequest extends Error {
++  constructor(message) {
++    super(message);
++    this.status = 400;
++    this.expose = true;
++  }
++}
++
++const requireText = (value, name, max) => {
++  if (typeof value !== 'string' || value.trim() === '') {
++    throw new BadRequest(`${name} is required and must be text.`);
++  }
++  if (value.length > max) throw new BadRequest(`${name} must be at most ${max} characters.`);
++  return value;
++};
++
++export function parseCredentials(body) {
++  const username = requireText(body.username, 'Username', LIMITS.usernameMax).trim();
++  const syncKey = requireText(body.syncKey, 'Sync key', LIMITS.syncKeyMax);
++  return { username, syncKey };
++}
++
++// One calculation from the browser. Missing or bad IDs and times are replaced
++// rather than rejected, so older copies of the frontend keep working.
++export function parseCalculation(item) {
++  if (!item || typeof item !== 'object' || Array.isArray(item)) {
++    throw new BadRequest('Each calculation must be an object.');
++  }
++  const expression = requireText(item.expression, 'Expression', LIMITS.textMax);
++  const result = requireText(item.result, 'Result', LIMITS.textMax);
++  const clientId =
++    typeof item.clientId === 'string' && CLIENT_ID.test(item.clientId) ? item.clientId : randomUUID();
++  const now = Date.now();
++  const createdAt =
++    Number.isInteger(item.createdAt) && item.createdAt >= EARLIEST_TIME && item.createdAt <= now + 86_400_000
++      ? item.createdAt
++      : now;
++  return { clientId, expression, result, createdAt };
++}
++
++export function parseHistoryList(value) {
++  if (value === undefined || value === null) return [];
++  if (!Array.isArray(value)) throw new BadRequest('localHistory must be a list.');
++  if (value.length > LIMITS.historyItemsMax) {
++    throw new BadRequest(`localHistory can hold at most ${LIMITS.historyItemsMax} items.`);
++  }
++  return value.map(parseCalculation);
++}
+diff --git a/frontend/js/api.js b/frontend/js/api.js
+index 33b608f..f0eb96f 100644
+--- a/frontend/js/api.js
++++ b/frontend/js/api.js
+@@ -39,7 +39,7 @@ async function request(endpoint, options = {}) {
+ 
+ // Endpoint mapping matches `explore` backend (src/sync.routes.js)
+ export const syncApi = {
+-  // POST /api/enable-sync  { username, syncKey, localHistory }
++  // POST /api/enable-sync  { username, syncKey, localHistory: [{ clientId, expression, result, createdAt }] }
+   async enableSync(username, syncKey, localHistory = []) {
+     const res = await request("/api/enable-sync", {
+       method: "POST",
+@@ -56,11 +56,12 @@ export const syncApi = {
+     return res;
+   },
+ 
+-  // POST /api/calculation  { expression, result }
+-  async addCalculation(expression, result) {
++  // POST /api/calculation  { clientId, expression, result, createdAt }
++  // The server keeps one copy per clientId, so retrying is safe.
++  async addCalculation({ clientId, expression, result, createdAt }) {
+     return request("/api/calculation", {
+       method: "POST",
+-      body: JSON.stringify({ expression, result }),
++      body: JSON.stringify({ clientId, expression, result, createdAt }),
+     });
+   },
+ 
+diff --git a/frontend/js/history.js b/frontend/js/history.js
+index 4a27a20..71386e0 100644
+--- a/frontend/js/history.js
++++ b/frontend/js/history.js
+@@ -1,6 +1,7 @@
+ // history.js — manages the history page and Sync toggle
+ import { syncApi } from "./api.js";
+ import { historyStore } from "./storage.js";
++import { refreshFromCloud } from "./sync.js";
+ 
+ const $ = (id) => document.getElementById(id);
+ const listEl = $("historyList");
+@@ -16,6 +17,7 @@ const refreshBtn = $("refreshBtn");
+ const clearBtn = $("clearBtn");
+ 
+ const USER_KEY = "calc.username";
++const MAX_BATCH = 500; // server limit for history sent with sign-in
+ 
+ const escape = (s) =>
+   String(s).replace(/[&<>"']/g, (c) => ({
+@@ -74,10 +76,17 @@ const enableSync = async () => {
+   setMsg("Connecting…");
+   toggleEl.disabled = true;
+ 
+-  // Send pending local calcs to merge on the server.
+-  const pending = historyStore.pending().map((it) => ({
++  // "Synced" flags refer to the last account used. Signing in to a different
++  // one sends this browser's whole history to it, not just new items.
++  if (username !== localStorage.getItem(USER_KEY)) historyStore.markAllPending();
++
++  // Send the newest pending calcs (up to the server limit) to merge on the
++  // server; anything beyond that is uploaded one by one afterwards.
++  const pending = historyStore.pending().slice(0, MAX_BATCH).map((it) => ({
++    clientId: it.id,
+     expression: it.expression,
+     result: it.result,
++    createdAt: it.createdAt,
+   }));
+ 
+   const res = await syncApi.enableSync(username, syncKey, pending);
+@@ -90,12 +99,28 @@ const enableSync = async () => {
+   }
+ 
+   localStorage.setItem(USER_KEY, username);
+-  // Server returned the unified history — make it the new local cache.
+-  historyStore.replaceAll(res.data?.history || []);
++  // Server returned the unified history. Keep only local items it doesn't have yet.
++  historyStore.mergeCloud(res.data?.history || []);
+   syncKeyEl.value = "";
+   reflectSyncState();
+   render();
+   setMsg("Sync enabled. Cloud history loaded.", "ok");
++
++  if (historyStore.pending().length > 0) {
++    const rest = await refreshFromCloud();
++    render();
++    if (rest.pendingLeft > 0) setMsg(pendingMessage(rest.pendingLeft), "err");
++  }
++};
++
++const pendingMessage = (count) =>
++  `Cloud history loaded. ${count} calculation${count === 1 ? "" : "s"} couldn't be uploaded yet and will be retried.`;
++
++const expireSession = async () => {
++  await syncApi.logout();
++  reflectSyncState();
++  render();
++  setMsg("Session expired — sign in again.", "err");
+ };
+ 
+ const disableSync = async () => {
+@@ -103,9 +128,8 @@ const disableSync = async () => {
+   toggleEl.disabled = true;
+   await syncApi.logout();
+   toggleEl.disabled = false;
+-  // Keep local cache, but flag all items as "LOCAL" again since cloud session is gone.
+-  const items = historyStore.all().map((it) => ({ ...it, synced: false }));
+-  localStorage.setItem("calc.history", JSON.stringify(items));
++  // Keep local cache as it is. Items already in the cloud stay marked synced,
++  // so turning sync back on doesn't upload them a second time.
+   reflectSyncState();
+   render();
+   setMsg("Sync turned off. History stays in this browser.", "ok");
+@@ -123,13 +147,17 @@ refreshBtn.addEventListener("click", async () => {
+     return;
+   }
+   setMsg("Refreshing from cloud…");
+-  const res = await syncApi.getHistory();
++  const res = await refreshFromCloud();
++  render();
++  if (res.status === 401) return expireSession();
+   if (!res.ok) {
+     setMsg(res.error || "Refresh failed.", "err");
+     return;
+   }
+-  historyStore.replaceAll(res.data?.history || []);
+-  render();
++  if (res.pendingLeft > 0) {
++    setMsg(pendingMessage(res.pendingLeft), "err");
++    return;
++  }
+   setMsg("Cloud history loaded.", "ok");
+ });
+ 
+@@ -152,15 +180,9 @@ reflectSyncState();
+ render();
+ if (syncApi.isSignedIn()) {
+   (async () => {
+-    const res = await syncApi.getHistory();
+-    if (res.ok) {
+-      historyStore.replaceAll(res.data?.history || []);
+-      render();
+-    } else if (res.status === 401) {
+-      // Session expired
+-      await syncApi.logout();
+-      reflectSyncState();
+-      setMsg("Session expired — sign in again.", "err");
+-    }
++    const res = await refreshFromCloud();
++    render();
++    if (res.status === 401) await expireSession();
++    else if (res.ok && res.pendingLeft > 0) setMsg(pendingMessage(res.pendingLeft), "err");
+   })();
+ }
+\ No newline at end of file
+diff --git a/frontend/js/main.js b/frontend/js/main.js
+index d99f73e..426f54a 100644
+--- a/frontend/js/main.js
++++ b/frontend/js/main.js
+@@ -3,19 +3,22 @@ import {
+   MAX_DIGITS,
+   isOperator,
+   isInvalidResult,
+-  applyOperation,
++  evaluate,
+   formatResult,
+ } from "./utils.js";
+ import { syncApi } from "./api.js";
+ import { historyStore } from "./storage.js";
++import { flushPending } from "./sync.js";
+ 
+ const display = document.getElementById("inputString");
+ const errorLabel = document.querySelector(".display__error");
+ const keypad = document.getElementById("keypad");
+ const resetButton = document.querySelector('[data-action="reset"]');
+ 
++// Never cuts the text: results are already formatted to fit, and typing is
++// stopped at MAX_DIGITS in appendValue.
+ const setDisplay = (value) => {
+-  const text = String(value).slice(0, MAX_DIGITS);
++  const text = String(value);
+   display.textContent = text;
+   display.scrollLeft = display.scrollWidth;
+   errorLabel.style.display = text.length >= MAX_DIGITS ? "inline" : "none";
+@@ -35,6 +38,7 @@ const appendValue = (value) => {
+       setDisplay(current.slice(0, -1) + value);
+       return;
+     }
++    if (current.length >= MAX_DIGITS) return;
+     setDisplay(current + value);
+     return;
+   }
+@@ -43,6 +47,7 @@ const appendValue = (value) => {
+     setDisplay(value);
+     return;
+   }
++  if (current.length >= MAX_DIGITS) return;
+   setDisplay(current + value);
+ };
+ 
+@@ -52,7 +57,9 @@ const clearLast = () => {
+     setDisplay("0");
+     return;
+   }
+-  setDisplay(current.slice(0, -1));
++  // Don't leave half an exponent behind ("1e-7" -> "1e-" -> "1").
++  const next = current.slice(0, -1).replace(/e[+-]?$/, "");
++  setDisplay(next === "" || next === "-" ? "0" : next);
+ };
+ 
+ const resetAll = () => setDisplay("0");
+@@ -65,40 +72,17 @@ const calculate = async () => {
+     return;
+   }
+ 
+-  let accumulator = null;
+-  let pendingOperator = null;
+-  let currentNumber = "";
+-
+-  for (let i = 0; i < expression.length; i++) {
+-    const char = expression[i];
+-    const isUnaryMinus = char === "-" && (i === 0 || isOperator(expression[i - 1]));
+-    if (isOperator(char) && !isUnaryMinus) {
+-      const value = parseFloat(currentNumber);
+-      accumulator = accumulator === null ? value : applyOperation(accumulator, value, pendingOperator);
+-      pendingOperator = char;
+-      currentNumber = "";
+-    } else {
+-      currentNumber += char;
+-    }
+-  }
+-
+-  const lastValue = parseFloat(currentNumber);
+-  const rawResult = accumulator === null
+-    ? lastValue
+-    : applyOperation(accumulator, lastValue, pendingOperator);
++  const rawResult = evaluate(expression);
+   const formattedResult = formatResult(rawResult, MAX_DIGITS);
+ 
+   setDisplay(formattedResult);
+ 
+   if (isInvalidResult(formattedResult)) return;
+ 
+-  // Always remember locally; if signed in, push to cloud and mark synced.
+-  if (syncApi.isSignedIn()) {
+-    const res = await syncApi.addCalculation(expression, formattedResult);
+-    historyStore.add(expression, formattedResult, res.ok);
+-  } else {
+-    historyStore.add(expression, formattedResult, false);
+-  }
++  // Always save locally first. If signed in, upload everything not yet in the
++  // cloud, oldest first, so a failed upload is retried on the next calculation.
++  historyStore.add(expression, formattedResult, false);
++  if (syncApi.isSignedIn()) await flushPending();
+ };
+ 
+ keypad.addEventListener("click", (event) => {
+diff --git a/frontend/js/storage.js b/frontend/js/storage.js
+index c84ed02..d065fbe 100644
+--- a/frontend/js/storage.js
++++ b/frontend/js/storage.js
+@@ -6,6 +6,21 @@ const read = () => {
+   catch { return []; }
+ };
+ const write = (items) => localStorage.setItem(KEY, JSON.stringify(items));
++const newestFirst = (items) => [...items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
++
++// Stable ID for each calculation; the server uses it to skip copies.
++const newId = () =>
++  globalThis.crypto?.randomUUID?.() ??
++  `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
++
++const fromCloud = (items) =>
++  (items || []).map((it, i) => ({
++    id: it.clientId || `cloud-${i}-${Math.random().toString(36).slice(2, 7)}`,
++    expression: it.expression,
++    result: it.result,
++    createdAt: it.createdAt || Date.now(),
++    synced: true,
++  }));
+ 
+ export const historyStore = {
+   all() { return read(); },
+@@ -14,7 +29,7 @@ export const historyStore = {
+   add(expression, result, synced = false) {
+     const items = read();
+     items.unshift({
+-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
++      id: newId(),
+       expression,
+       result,
+       createdAt: Date.now(),
+@@ -25,14 +40,25 @@ export const historyStore = {
+ 
+   // Replace entire local cache with cloud-authoritative list (after sync).
+   replaceAll(items) {
+-    const normalized = (items || []).map((it, i) => ({
+-      id: `cloud-${i}-${Math.random().toString(36).slice(2, 7)}`,
+-      expression: it.expression,
+-      result: it.result,
+-      createdAt: it.createdAt || Date.now(),
+-      synced: true,
+-    }));
+-    write(normalized);
++    write(newestFirst(fromCloud(items)));
++  },
++
++  // Replace the synced part of the cache with the cloud list, keeping items
++  // that have not reached the cloud yet (unless the cloud list already has them).
++  mergeCloud(items) {
++    const cloud = fromCloud(items);
++    const inCloud = new Set(cloud.map((it) => it.id));
++    const pending = read().filter((it) => !it.synced && !inCloud.has(it.id));
++    write(newestFirst([...pending, ...cloud]));
++  },
++
++  // Flag everything as not yet uploaded, e.g. before signing in to another account.
++  markAllPending() {
++    write(read().map((it) => ({ ...it, synced: false })));
++  },
++
++  markSynced(id) {
++    write(read().map((it) => (it.id === id ? { ...it, synced: true } : it)));
+   },
+ 
+   // Append cloud list onto existing local cache (used after enabling sync).
+diff --git a/frontend/js/sync.js b/frontend/js/sync.js
+new file mode 100644
+index 0000000..6b8f913
+--- /dev/null
++++ b/frontend/js/sync.js
+@@ -0,0 +1,40 @@
++// sync.js — moves local history to the cloud without losing or repeating items
++import { syncApi } from "./api.js";
++import { historyStore } from "./storage.js";
++
++let running = null;
++
++// Uploads every item not yet in the cloud, oldest first, marking each one
++// synced only after the server confirms it. Stops at the first failure so the
++// rest stay pending and are retried next time. Calls made while an upload is
++// running share it, so one page doesn't send an item twice; across tabs the
++// server's per-item ID check keeps a single copy.
++export function flushPending() {
++  if (!running) running = uploadPending().finally(() => { running = null; });
++  return running;
++}
++
++async function uploadPending() {
++  for (;;) {
++    const oldest = historyStore.pending().at(-1);
++    if (!oldest) return { ok: true };
++    const res = await syncApi.addCalculation({
++      clientId: oldest.id,
++      expression: oldest.expression,
++      result: oldest.result,
++      createdAt: oldest.createdAt,
++    });
++    if (!res.ok) return res;
++    historyStore.markSynced(oldest.id);
++  }
++}
++
++// Uploads pending items, then loads cloud history while keeping anything that
++// still could not be uploaded. `pendingLeft` counts items left only in this browser.
++export async function refreshFromCloud() {
++  const upload = await flushPending();
++  if (upload.status === 401) return { ...upload, pendingLeft: historyStore.pending().length };
++  const res = await syncApi.getHistory();
++  if (res.ok) historyStore.mergeCloud(res.data?.history || []);
++  return { ...res, pendingLeft: historyStore.pending().length };
++}
+diff --git a/frontend/js/utils.js b/frontend/js/utils.js
+index 2a38fa7..7b95f01 100644
+--- a/frontend/js/utils.js
++++ b/frontend/js/utils.js
+@@ -6,6 +6,11 @@ export const INVALID_RESULTS = ["Infinity", "-Infinity", "NaN", "Error"];
+ export const isOperator = (char) => OPERATORS.includes(char);
+ export const isInvalidResult = (value) => INVALID_RESULTS.includes(value);
+ 
++// A "+" or "-" right after "e" is part of a number in scientific notation
++// (1e-7, 1e+21), not an operator.
++export const isExponentSign = (text, index) =>
++  (text[index] === "+" || text[index] === "-") && text[index - 1] === "e";
++
+ export const applyOperation = (left, right, operator) => {
+   switch (operator) {
+     case "+": return left + right;
+@@ -16,9 +21,54 @@ export const applyOperation = (left, right, operator) => {
+   }
+ };
+ 
+-export const formatResult = (value, maxDigits = 12) => {
++// Splits "12+-3*1e-7" into ["12", "+", "-3", "*", "1e-7"].
++// A "-" with no number before it is a sign, not subtraction.
++export const tokenize = (expression) => {
++  const tokens = [];
++  let current = "";
++  for (let i = 0; i < expression.length; i++) {
++    const char = expression[i];
++    if (isOperator(char) && current !== "" && !isExponentSign(expression, i)) {
++      tokens.push(current, char);
++      current = "";
++    } else {
++      current += char;
++    }
++  }
++  tokens.push(current);
++  return tokens;
++};
++
++// Evaluates left to right (no BODMAS), as the calculator always has.
++export const evaluate = (expression) => {
++  const tokens = tokenize(expression);
++  let result = parseFloat(tokens[0]);
++  for (let i = 1; i < tokens.length; i += 2) {
++    result = applyOperation(result, parseFloat(tokens[i + 1]), tokens[i]);
++  }
++  return result;
++};
++
++// Drops trailing zeros from the mantissa only: "1.50000e+9" -> "1.5e+9".
++const trimExponential = (text) => {
++  const [mantissa, exponent] = text.split("e");
++  const trimmed = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
++  return `${trimmed}e${exponent}`;
++};
++
++// Returns the most precise form of `value` that fits in `maxDigits` characters,
++// using scientific notation only when the plain number cannot fit.
++export const formatResult = (value, maxDigits = MAX_DIGITS) => {
+   if (!Number.isFinite(value)) return "Error";
+-  const text = String(value);
+-  if (text.length <= maxDigits) return text;
+-  return value.toPrecision(maxDigits - 2).replace(/\.?0+(e|$)/, "$1");
++  const plain = String(value);
++  if (plain.length <= maxDigits) return plain;
++
++  for (let precision = maxDigits; precision >= 1; precision--) {
++    const rounded = Number(value.toPrecision(precision));
++    const asPlain = String(rounded);
++    if (asPlain.length <= maxDigits) return asPlain;
++    const asExponential = trimExponential(rounded.toExponential(precision - 1));
++    if (asExponential.length <= maxDigits) return asExponential;
++  }
++  return "Error";
+ };

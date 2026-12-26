@@ -39,7 +39,7 @@ async function request(endpoint, options = {}) {
 
 // Endpoint mapping matches `explore` backend (src/sync.routes.js)
 export const syncApi = {
-  // POST /api/enable-sync  { username, syncKey, localHistory }
+  // POST /api/enable-sync  { username, syncKey, localHistory: [{ clientId, expression, result, createdAt }] }
   async enableSync(username, syncKey, localHistory = []) {
     const res = await request("/api/enable-sync", {
       method: "POST",
@@ -56,11 +56,12 @@ export const syncApi = {
     return res;
   },
 
-  // POST /api/calculation  { expression, result }
-  async addCalculation(expression, result) {
+  // POST /api/calculation  { clientId, expression, result, createdAt }
+  // The server keeps one copy per clientId, so retrying is safe.
+  async addCalculation({ clientId, expression, result, createdAt }) {
     return request("/api/calculation", {
       method: "POST",
-      body: JSON.stringify({ expression, result }),
+      body: JSON.stringify({ clientId, expression, result, createdAt }),
     });
   },
 

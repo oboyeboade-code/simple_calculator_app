@@ -6,6 +6,21 @@ const read = () => {
   catch { return []; }
 };
 const write = (items) => localStorage.setItem(KEY, JSON.stringify(items));
+const newestFirst = (items) => [...items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+// Stable ID for each calculation; the server uses it to skip copies.
+const newId = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const fromCloud = (items) =>
+  (items || []).map((it, i) => ({
+    id: it.clientId || `cloud-${i}-${Math.random().toString(36).slice(2, 7)}`,
+    expression: it.expression,
+    result: it.result,
+    createdAt: it.createdAt || Date.now(),
+    synced: true,
+  }));
 
 export const historyStore = {
   all() { return read(); },
@@ -14,7 +29,7 @@ export const historyStore = {
   add(expression, result, synced = false) {
     const items = read();
     items.unshift({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: newId(),
       expression,
       result,
       createdAt: Date.now(),
@@ -25,14 +40,25 @@ export const historyStore = {
 
   // Replace entire local cache with cloud-authoritative list (after sync).
   replaceAll(items) {
-    const normalized = (items || []).map((it, i) => ({
-      id: `cloud-${i}-${Math.random().toString(36).slice(2, 7)}`,
-      expression: it.expression,
-      result: it.result,
-      createdAt: it.createdAt || Date.now(),
-      synced: true,
-    }));
-    write(normalized);
+    write(newestFirst(fromCloud(items)));
+  },
+
+  // Replace the synced part of the cache with the cloud list, keeping items
+  // that have not reached the cloud yet (unless the cloud list already has them).
+  mergeCloud(items) {
+    const cloud = fromCloud(items);
+    const inCloud = new Set(cloud.map((it) => it.id));
+    const pending = read().filter((it) => !it.synced && !inCloud.has(it.id));
+    write(newestFirst([...pending, ...cloud]));
+  },
+
+  // Flag everything as not yet uploaded, e.g. before signing in to another account.
+  markAllPending() {
+    write(read().map((it) => ({ ...it, synced: false })));
+  },
+
+  markSynced(id) {
+    write(read().map((it) => (it.id === id ? { ...it, synced: true } : it)));
   },
 
   // Append cloud list onto existing local cache (used after enabling sync).

@@ -1,6 +1,7 @@
 // history.js — manages the history page and Sync toggle
 import { syncApi } from "./api.js";
 import { historyStore } from "./storage.js";
+import { refreshFromCloud } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
 const listEl = $("historyList");
@@ -16,6 +17,7 @@ const refreshBtn = $("refreshBtn");
 const clearBtn = $("clearBtn");
 
 const USER_KEY = "calc.username";
+const MAX_BATCH = 500; // server limit for history sent with sign-in
 
 const escape = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({
@@ -74,10 +76,17 @@ const enableSync = async () => {
   setMsg("Connecting…");
   toggleEl.disabled = true;
 
-  // Send pending local calcs to merge on the server.
-  const pending = historyStore.pending().map((it) => ({
+  // "Synced" flags refer to the last account used. Signing in to a different
+  // one sends this browser's whole history to it, not just new items.
+  if (username !== localStorage.getItem(USER_KEY)) historyStore.markAllPending();
+
+  // Send the newest pending calcs (up to the server limit) to merge on the
+  // server; anything beyond that is uploaded one by one afterwards.
+  const pending = historyStore.pending().slice(0, MAX_BATCH).map((it) => ({
+    clientId: it.id,
     expression: it.expression,
     result: it.result,
+    createdAt: it.createdAt,
   }));
 
   const res = await syncApi.enableSync(username, syncKey, pending);
@@ -90,12 +99,28 @@ const enableSync = async () => {
   }
 
   localStorage.setItem(USER_KEY, username);
-  // Server returned the unified history — make it the new local cache.
-  historyStore.replaceAll(res.data?.history || []);
+  // Server returned the unified history. Keep only local items it doesn't have yet.
+  historyStore.mergeCloud(res.data?.history || []);
   syncKeyEl.value = "";
   reflectSyncState();
   render();
   setMsg("Sync enabled. Cloud history loaded.", "ok");
+
+  if (historyStore.pending().length > 0) {
+    const rest = await refreshFromCloud();
+    render();
+    if (rest.pendingLeft > 0) setMsg(pendingMessage(rest.pendingLeft), "err");
+  }
+};
+
+const pendingMessage = (count) =>
+  `Cloud history loaded. ${count} calculation${count === 1 ? "" : "s"} couldn't be uploaded yet and will be retried.`;
+
+const expireSession = async () => {
+  await syncApi.logout();
+  reflectSyncState();
+  render();
+  setMsg("Session expired — sign in again.", "err");
 };
 
 const disableSync = async () => {
@@ -103,9 +128,8 @@ const disableSync = async () => {
   toggleEl.disabled = true;
   await syncApi.logout();
   toggleEl.disabled = false;
-  // Keep local cache, but flag all items as "LOCAL" again since cloud session is gone.
-  const items = historyStore.all().map((it) => ({ ...it, synced: false }));
-  localStorage.setItem("calc.history", JSON.stringify(items));
+  // Keep local cache as it is. Items already in the cloud stay marked synced,
+  // so turning sync back on doesn't upload them a second time.
   reflectSyncState();
   render();
   setMsg("Sync turned off. History stays in this browser.", "ok");
@@ -123,13 +147,17 @@ refreshBtn.addEventListener("click", async () => {
     return;
   }
   setMsg("Refreshing from cloud…");
-  const res = await syncApi.getHistory();
+  const res = await refreshFromCloud();
+  render();
+  if (res.status === 401) return expireSession();
   if (!res.ok) {
     setMsg(res.error || "Refresh failed.", "err");
     return;
   }
-  historyStore.replaceAll(res.data?.history || []);
-  render();
+  if (res.pendingLeft > 0) {
+    setMsg(pendingMessage(res.pendingLeft), "err");
+    return;
+  }
   setMsg("Cloud history loaded.", "ok");
 });
 
@@ -152,15 +180,9 @@ reflectSyncState();
 render();
 if (syncApi.isSignedIn()) {
   (async () => {
-    const res = await syncApi.getHistory();
-    if (res.ok) {
-      historyStore.replaceAll(res.data?.history || []);
-      render();
-    } else if (res.status === 401) {
-      // Session expired
-      await syncApi.logout();
-      reflectSyncState();
-      setMsg("Session expired — sign in again.", "err");
-    }
+    const res = await refreshFromCloud();
+    render();
+    if (res.status === 401) await expireSession();
+    else if (res.ok && res.pendingLeft > 0) setMsg(pendingMessage(res.pendingLeft), "err");
   })();
 }

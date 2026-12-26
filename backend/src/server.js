@@ -5,13 +5,21 @@ import syncRoutes from "./sync.routes.js";
 
 const app = express();
 
+// Behind a proxy (Railway, Render, nginx…) req.ip would be the proxy's address,
+// so sign-in limits would apply to everyone at once. Trust one proxy hop on
+// Railway, or set TRUST_PROXY (a hop count, or a value Express accepts).
+const trustProxy = process.env.TRUST_PROXY ?? (process.env.RAILWAY_ENVIRONMENT ? "1" : undefined);
+if (trustProxy !== undefined) {
+  app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
+
 const PORT = process.env.PORT || 5000;
 const APP_URL = process.env.APP_URL;
 const FRONTEND_URL =
   process.env.FRONTEND_URL || "http://127.0.0.1:5500";
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 
 app.use(
   cors({
@@ -41,11 +49,25 @@ app.use((_req, res) => {
 });
 
 // Global Error Handler
-app.use((err, _req, res, _next) => {
-  console.error(err);
+// Mistakes in the request (bad JSON, too large, failed validation) get a 4xx
+// with a readable message; only real server faults are logged and get a 500.
+const clientErrorMessage = (err, status) => {
+  if (err.type === "entity.parse.failed") return "Request body isn't valid JSON.";
+  if (status === 413) return "Request is too large.";
+  return err.expose && err.message ? err.message : "Bad request.";
+};
 
+app.use((err, _req, res, _next) => {
+  const status = Number(err.status ?? err.statusCode);
+  if (status >= 400 && status < 500) {
+    const message = clientErrorMessage(err, status);
+    return res.status(status).json({ success: false, error: message, message });
+  }
+
+  console.error(err);
   res.status(500).json({
     success: false,
+    error: "Internal server error",
     message: "Internal server error",
   });
 });
